@@ -1,0 +1,1340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>远程 Markdown 流式阅读器</title>
+
+  <!-- Markdown 渲染库 -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  
+  <!-- XSS 防护库 -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+  
+  <!-- KaTeX 数学公式渲染 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", 
+                   "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 100%;
+      margin: 0 auto;
+      background: white;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    .container.with-padding {
+      max-width: 1400px;
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+      height: calc(100vh - 40px);
+    }
+
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 12px 20px;
+      flex-shrink: 0;
+    }
+
+    .header h1 {
+      font-size: 20px;
+      margin-bottom: 2px;
+      font-weight: 600;
+    }
+
+    .header p {
+      opacity: 0.9;
+      font-size: 12px;
+    }
+
+    .main-content {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* 左侧文件树 */
+    .sidebar {
+      width: 260px;
+      background: #f8f9fa;
+      border-right: 1px solid #e9ecef;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      transition: width 0.3s ease;
+      position: relative;
+    }
+
+    .sidebar.collapsed {
+      width: 0;
+      overflow: hidden;
+      border-right: none;
+    }
+
+    .sidebar-toggle {
+      position: absolute;
+      right: -28px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 28px;
+      height: 44px;
+      background: #f8f9fa;
+      border: 1px solid #e9ecef;
+      border-left: none;
+      border-radius: 0 6px 6px 0;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      transition: all 0.2s;
+      font-size: 14px;
+      color: #6c757d;
+    }
+
+    .sidebar-toggle:hover {
+      background: #e9ecef;
+      color: #495057;
+    }
+
+    /* 全屏模式 */
+    .container.fullscreen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 1000;
+      border-radius: 0;
+    }
+
+    .container.fullscreen .header {
+      display: none;
+    }
+
+    .container.fullscreen .footer {
+      display: none;
+    }
+
+    .container.fullscreen .sidebar {
+      width: 0;
+      overflow: hidden;
+      border-right: none;
+    }
+
+    .container.fullscreen .sidebar-toggle {
+      display: none;
+    }
+
+    .fullscreen-toggle {
+      position: absolute;
+      top: 8px;
+      right: 12px;
+      z-index: 10;
+    }
+
+    .content-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .sidebar-header {
+      padding: 15px 20px;
+      border-bottom: 1px solid #e9ecef;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: white;
+    }
+
+    .sidebar-header h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #495057;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sidebar-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-icon {
+      width: 28px;
+      height: 28px;
+      border: none;
+      background: #e9ecef;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s;
+      font-size: 14px;
+    }
+
+    .btn-icon:hover {
+      background: #dee2e6;
+    }
+
+    .file-tree {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+    }
+
+    .tree-node {
+      user-select: none;
+    }
+
+    .tree-item {
+      display: flex;
+      align-items: center;
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .tree-item:hover {
+      background: #e9ecef;
+    }
+
+    .tree-item.selected {
+      background: #667eea;
+      color: white;
+    }
+
+    .tree-item.selected .tree-icon {
+      color: white;
+    }
+
+    .tree-icon {
+      width: 18px;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 14px;
+    }
+
+    .tree-icon.folder {
+      color: #ffc107;
+    }
+
+    .tree-icon.file {
+      color: #6c757d;
+    }
+
+    .tree-icon.markdown {
+      color: #28a745;
+    }
+
+    .tree-name {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tree-children {
+      margin-left: 20px;
+      display: none;
+    }
+
+    .tree-children.expanded {
+      display: block;
+    }
+
+    .tree-toggle {
+      width: 16px;
+      height: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform 0.2s;
+      font-size: 10px;
+      color: #6c757d;
+    }
+
+    .tree-toggle.expanded {
+      transform: rotate(90deg);
+    }
+
+    .tree-toggle.hidden {
+      visibility: hidden;
+    }
+
+    /* 右侧内容区 */
+    .content-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      padding: 10px 15px;
+      background: #f8f9fa;
+      border-bottom: 1px solid #e9ecef;
+      align-items: center;
+    }
+
+    .toolbar label {
+      font-size: 12px;
+      font-weight: 500;
+      color: #495057;
+      white-space: nowrap;
+    }
+
+    .input-group {
+      flex: 1;
+      display: flex;
+      gap: 6px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 8px 12px;
+      font-size: 13px;
+      border: 2px solid #e9ecef;
+      border-radius: 8px;
+      transition: all 0.2s;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: #667eea;
+      box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+    }
+
+    input[type="text"]::placeholder {
+      color: #adb5bd;
+    }
+
+    .btn {
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 500;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-secondary {
+      background: #e9ecef;
+      color: #495057;
+    }
+
+    .btn-secondary:hover {
+      background: #dee2e6;
+    }
+
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 15px;
+      background: white;
+      border-bottom: 1px solid #e9ecef;
+      font-size: 12px;
+      color: #6c757d;
+    }
+
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6c757d;
+    }
+
+    .status-dot.loading {
+      background: #ffc107;
+      animation: pulse 1s infinite;
+    }
+
+    .status-dot.streaming {
+      background: #28a745;
+      animation: pulse 1s infinite;
+    }
+
+    .status-dot.error {
+      background: #dc3545;
+    }
+
+    .status-dot.done {
+      background: #28a745;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .path-display {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: #f8f9fa;
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: monospace;
+      max-width: 400px;
+      overflow: hidden;
+    }
+
+    .path-label {
+      color: #6c757d;
+      flex-shrink: 0;
+    }
+
+    .path-value {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .content-wrapper {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    .content {
+      padding: 20px 25px;
+      line-height: 1.7;
+      font-size: 14px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    /* 全屏模式下内容样式 */
+    .container.fullscreen .content {
+      padding: 30px 40px;
+      max-width: 1000px;
+    }
+
+    /* Markdown 样式 */
+    .content h1 {
+      font-size: 2em;
+      margin: 0.67em 0;
+      padding-bottom: 0.3em;
+      border-bottom: 1px solid #eaecef;
+    }
+
+    .content h2 {
+      font-size: 1.5em;
+      margin: 0.83em 0;
+      padding-bottom: 0.3em;
+      border-bottom: 1px solid #eaecef;
+    }
+
+    .content h3 {
+      font-size: 1.25em;
+      margin: 1em 0;
+    }
+
+    .content h4, .content h5, .content h6 {
+      margin: 1em 0;
+    }
+
+    .content p {
+      margin: 1em 0;
+    }
+
+    .content pre {
+      background: #282c34;
+      color: #f8f8f2;
+      padding: 16px;
+      overflow-x: auto;
+      border-radius: 8px;
+      margin: 1em 0;
+      font-family: "Fira Code", "Consolas", "Monaco", monospace;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .content code {
+      font-family: "Fira Code", "Consolas", "Monaco", monospace;
+      background: #f1f3f5;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+
+    .content pre code {
+      background: none;
+      padding: 0;
+    }
+
+    .content blockquote {
+      border-left: 4px solid #667eea;
+      padding-left: 16px;
+      margin: 1em 0;
+      color: #6c757d;
+      font-style: italic;
+    }
+
+    .content ul, .content ol {
+      margin: 1em 0;
+      padding-left: 2em;
+    }
+
+    .content li {
+      margin: 0.5em 0;
+    }
+
+    .content table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 1em 0;
+    }
+
+    .content th, .content td {
+      border: 1px solid #e9ecef;
+      padding: 12px;
+      text-align: left;
+    }
+
+    .content th {
+      background: #f8f9fa;
+      font-weight: 600;
+    }
+
+    .content a {
+      color: #667eea;
+      text-decoration: none;
+    }
+
+    .content a:hover {
+      text-decoration: underline;
+    }
+
+    .content img {
+      max-width: 100%;
+      border-radius: 8px;
+    }
+
+    .content hr {
+      border: none;
+      border-top: 1px solid #e9ecef;
+      margin: 2em 0;
+    }
+
+    /* KaTeX 数学公式样式 */
+    .content .katex-display {
+      margin: 1em 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding: 5px 0;
+    }
+
+    .content .katex {
+      font-size: 1.1em;
+    }
+
+    .content .katex-display > .katex {
+      font-size: 1.2em;
+    }
+
+    .content .katex-error {
+      color: #dc3545;
+      font-family: monospace;
+      font-size: 0.9em;
+    }
+
+    /* 行内公式样式 */
+    .content .katex-html {
+      white-space: normal;
+    }
+
+    /* 公式编号样式 */
+    .content .eqno {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+    }
+
+    /* 暗色模式下的公式颜色 */
+    @media (prefers-color-scheme: dark) {
+      .content .katex {
+        color: #e8e8e8;
+      }
+    }
+
+    .loading-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+    }
+
+    .loading-spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid #f3f3f3;
+      border-top: 3px solid #667eea;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    .error-message {
+      padding: 15px 20px;
+      background: #fff5f5;
+      border-left: 4px solid #dc3545;
+      color: #dc3545;
+      margin: 15px 20px;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .progress-bar {
+      height: 3px;
+      background: #e9ecef;
+      position: relative;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #667eea, #764ba2);
+      width: 0%;
+      transition: width 0.3s;
+    }
+
+    .progress-bar.loading .progress-bar-fill,
+    .progress-bar.streaming .progress-bar-fill {
+      animation: progress 2s ease-in-out infinite;
+    }
+
+    @keyframes progress {
+      0% { width: 0%; }
+      50% { width: 70%; }
+      100% { width: 100%; }
+    }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: #6c757d;
+      padding: 40px;
+      text-align: center;
+    }
+
+    .empty-state-icon {
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.5;
+    }
+
+    .empty-state h3 {
+      font-size: 18px;
+      margin-bottom: 8px;
+      color: #495057;
+    }
+
+    .empty-state p {
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .footer {
+      padding: 12px 20px;
+      background: #f8f9fa;
+      border-top: 1px solid #e9ecef;
+      text-align: center;
+      font-size: 11px;
+      color: #6c757d;
+      flex-shrink: 0;
+    }
+
+    /* 滚动条样式 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: #f1f1f1;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #c1c1c1;
+      border-radius: 4px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #a1a1a1;
+    }
+
+    @media (max-width: 768px) {
+      body {
+        padding: 10px;
+      }
+
+      .main-content {
+        flex-direction: column;
+      }
+
+      .sidebar {
+        width: 100%;
+        height: 300px;
+        border-right: none;
+        border-bottom: 1px solid #e9ecef;
+      }
+
+      .sidebar.collapsed {
+        height: 0;
+        width: 100%;
+      }
+
+      .sidebar-toggle {
+        right: 50%;
+        transform: translateX(50%);
+        top: auto;
+        bottom: -32px;
+        width: 48px;
+        height: 32px;
+        border-radius: 0 0 8px 8px;
+        border: 1px solid #e9ecef;
+        border-top: none;
+      }
+
+      .toolbar {
+        flex-wrap: wrap;
+      }
+
+      .input-group {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <!-- 头部 -->
+    <div class="header">
+      <h1>📚 远程 Markdown 流式阅读器</h1>
+      <p>实时流式渲染远程服务器上的 Markdown 文件</p>
+    </div>
+
+    <!-- 主内容区 -->
+    <div class="main-content">
+      <!-- 左侧文件树 -->
+      <div class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <h3>
+            <span>📁</span>
+            <span>文件浏览器</span>
+          </h3>
+          <div class="sidebar-actions">
+            <button class="btn-icon" onclick="expandAll()" title="展开全部">📂</button>
+            <button class="btn-icon" onclick="collapseAll()" title="折叠全部">📁</button>
+            <button class="btn-icon" onclick="loadFileTree()" title="刷新">🔄</button>
+          </div>
+        </div>
+        <div class="file-tree" id="fileTree">
+          <div class="empty-state">
+            <div class="loading-spinner"></div>
+            <p>加载中...</p>
+          </div>
+        </div>
+        <button class="sidebar-toggle" onclick="toggleSidebar()" title="收起/展开目录">
+          ◀
+        </button>
+      </div>
+
+      <!-- 右侧内容区 -->
+      <div class="content-area">
+        <!-- 工具栏 -->
+        <div class="toolbar">
+          <label>路径：</label>
+          <div class="input-group">
+            <input 
+              type="text" 
+              id="filePath" 
+              placeholder="输入文件路径，例如：docs/readme.md"
+              value=""
+            />
+            <button class="btn btn-primary" id="readBtn" onclick="startStream()">
+              <span>📖</span> 读取
+            </button>
+            <button class="btn btn-secondary" id="stopBtn" onclick="stopStream()" disabled>
+              <span>⏹️</span> 停止
+            </button>
+            <button class="btn btn-secondary" onclick="toggleFullscreen()" title="全屏模式">
+              <span id="fullscreenIcon">⛶</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 进度条 -->
+        <div class="progress-bar" id="progressBar">
+          <div class="progress-bar-fill"></div>
+        </div>
+
+        <!-- 状态栏 -->
+        <div class="status-bar">
+          <div class="status-indicator">
+            <div class="status-dot" id="statusDot"></div>
+            <span id="statusText">就绪</span>
+          </div>
+          <div class="path-display">
+            <span class="path-label">绝对路径：</span>
+            <span class="path-value" id="absolutePath">-</span>
+          </div>
+          <div>
+            <span id="charCount">0 字符</span>
+          </div>
+        </div>
+
+        <!-- 内容区域 -->
+        <div class="content-wrapper" id="contentWrapper">
+          <div class="content" id="content">
+            <div class="empty-state">
+              <div class="empty-state-icon">📄</div>
+              <h3>选择一个文件开始阅读</h3>
+              <p>从左侧文件树中选择文件，或在上方输入文件路径</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 错误信息 -->
+    <div class="error-message" id="errorMessage" style="display: none;"></div>
+
+    <!-- 底部 -->
+    <div class="footer">
+      基于 FastAPI + SSE + marked.js + KaTeX 构建 | 支持 .md / .markdown / .txt 文件 | 支持 LaTeX 数学公式
+    </div>
+  </div>
+
+  <script>
+    // 全局变量
+    let eventSource = null;
+    let markdownBuffer = "";
+    let renderTimer = null;
+    let charCount = 0;
+    let fileTree = null;
+    let selectedFile = null;
+    let expandedFolders = new Set();
+    let isStreaming = false;
+    let latexFormulas = { blocks: [], inline: [] };
+
+    // 初始化
+    document.addEventListener('DOMContentLoaded', function() {
+      loadFileTree();
+      
+      // 回车键读取
+      document.getElementById('filePath').addEventListener('keypress', function(e) {
+        if (e.key === 'Enter') {
+          startStream();
+        }
+      });
+    });
+
+    // 加载文件树
+    async function loadFileTree() {
+      try {
+        const response = await fetch('/api/markdown/tree');
+        
+        if (!response.ok) {
+          throw new Error('获取文件树失败');
+        }
+        
+        const data = await response.json();
+        
+        if (data.status === 'success') {
+          fileTree = data.tree;
+          renderFileTree();
+        } else {
+          throw new Error(data.message || '获取文件树失败');
+        }
+        
+      } catch (error) {
+        console.error('加载文件树失败:', error);
+        document.getElementById('fileTree').innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">❌</div>
+            <h3>加载失败</h3>
+            <p>${error.message}</p>
+            <button class="btn btn-secondary" onclick="loadFileTree()" style="margin-top: 12px;">
+              重试
+            </button>
+          </div>
+        `;
+      }
+    }
+
+    // 渲染文件树
+    function renderFileTree() {
+      const container = document.getElementById('fileTree');
+      container.innerHTML = renderTreeNode(fileTree, 0);
+    }
+
+    // 渲染单个树节点
+    function renderTreeNode(node, level) {
+      const isFolder = node.type === 'folder';
+      const hasChildren = isFolder && node.children && node.children.length > 0;
+      const isMarkdown = node.name && (node.name.endsWith('.md') || node.name.endsWith('.markdown') || node.name.endsWith('.txt'));
+      const isExpanded = expandedFolders.has(node.path);
+      const isSelected = selectedFile && selectedFile.path === node.path;
+
+      let html = '<div class="tree-node">';
+      
+      // 节点项
+      html += `<div class="tree-item ${isSelected ? 'selected' : ''}" 
+                    onclick="${isFolder ? `toggleFolder('${node.path}')` : `selectFile('${node.path}', '${node.absolute_path}')`}"
+                    style="padding-left: ${level * 16 + 10}px;">`;
+      
+      // 展开/折叠图标
+      if (isFolder) {
+        html += `<span class="tree-toggle ${hasChildren ? (isExpanded ? 'expanded' : '') : 'hidden'}">▶</span>`;
+      } else {
+        html += '<span class="tree-toggle hidden">▶</span>';
+      }
+      
+      // 图标
+      if (isFolder) {
+        html += `<span class="tree-icon folder">${isExpanded ? '📂' : '📁'}</span>`;
+      } else if (isMarkdown) {
+        html += '<span class="tree-icon markdown">📝</span>';
+      } else {
+        html += '<span class="tree-icon file">📄</span>';
+      }
+      
+      // 名称
+      html += `<span class="tree-name" title="${node.absolute_path || node.path}">${node.name}</span>`;
+      
+      html += '</div>';
+      
+      // 子节点
+      if (isFolder && hasChildren) {
+        html += `<div class="tree-children ${isExpanded ? 'expanded' : ''}">`;
+        for (const child of node.children) {
+          html += renderTreeNode(child, level + 1);
+        }
+        html += '</div>';
+      }
+      
+      html += '</div>';
+      
+      return html;
+    }
+
+    // 切换文件夹展开/折叠
+    function toggleFolder(path) {
+      if (expandedFolders.has(path)) {
+        expandedFolders.delete(path);
+      } else {
+        expandedFolders.add(path);
+      }
+      renderFileTree();
+    }
+
+    // 选择文件
+    function selectFile(path, absolutePath) {
+      selectedFile = { path, absolutePath };
+      document.getElementById('filePath').value = path;
+      document.getElementById('absolutePath').textContent = absolutePath;
+      renderFileTree();
+      startStream();
+    }
+
+    // 展开全部
+    function expandAll() {
+      if (!fileTree) return;
+      
+      function collectPaths(node) {
+        if (node.type === 'folder') {
+          expandedFolders.add(node.path);
+          if (node.children) {
+            node.children.forEach(collectPaths);
+          }
+        }
+      }
+      
+      collectPaths(fileTree);
+      renderFileTree();
+    }
+
+    // 折叠全部
+    function collapseAll() {
+      expandedFolders.clear();
+      renderFileTree();
+    }
+
+    // 收起/展开侧边栏
+    function toggleSidebar() {
+      const sidebar = document.getElementById('sidebar');
+      const toggle = sidebar.querySelector('.sidebar-toggle');
+      sidebar.classList.toggle('collapsed');
+      toggle.textContent = sidebar.classList.contains('collapsed') ? '▶' : '◀';
+    }
+
+    // 全屏模式切换
+    let isFullscreen = false;
+    
+    function toggleFullscreen() {
+      const container = document.querySelector('.container');
+      const icon = document.getElementById('fullscreenIcon');
+      isFullscreen = !isFullscreen;
+      
+      if (isFullscreen) {
+        container.classList.add('fullscreen');
+        icon.textContent = '✕';
+        // 隐藏 body 的 padding
+        document.body.style.padding = '0';
+      } else {
+        container.classList.remove('fullscreen');
+        icon.textContent = '⛶';
+        document.body.style.padding = '';
+      }
+    }
+
+    // ESC 键退出全屏
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && isFullscreen) {
+        toggleFullscreen();
+      }
+    });
+
+    // 开始流式读取
+    function startStream() {
+      const path = document.getElementById('filePath').value.trim();
+      
+      if (!path) {
+        showError('请输入文件路径');
+        return;
+      }
+
+      // 停止之前的连接
+      stopStream();
+
+      // 重置状态
+      markdownBuffer = "";
+      charCount = 0;
+      isStreaming = true;
+      updateCharCount();
+      
+      // 更新 UI
+      document.getElementById('content').innerHTML = "";
+      hideError();
+      setStatus('loading', '正在连接...');
+      setButtonState(false, true);
+      showProgressBar(true);
+
+      // 构建 URL
+      const url = `/api/markdown/stream?path=${encodeURIComponent(path)}`;
+
+      // 创建 EventSource
+      eventSource = new EventSource(url);
+
+      // 接收消息
+      eventSource.onmessage = function(event) {
+        markdownBuffer += event.data + "\n";
+        charCount += event.data.length;
+        updateCharCount();
+        
+        // 节流渲染
+        scheduleRender();
+        
+        setStatus('streaming', '正在读取...');
+      };
+
+      // 完成事件
+      eventSource.addEventListener('done', function(event) {
+        console.log('读取完成');
+        isStreaming = false;
+        setStatus('done', '读取完成');
+        setButtonState(true, false);
+        showProgressBar(false);
+        
+        // 最终渲染（包含 LaTeX）
+        renderMarkdown();
+        stopStream();
+      });
+
+      // 错误处理
+      eventSource.onerror = function(error) {
+        console.error('SSE 错误:', error);
+        isStreaming = false;
+        showError('连接错误，请检查文件路径是否正确');
+        setStatus('error', '连接失败');
+        setButtonState(true, false);
+        showProgressBar(false);
+        stopStream();
+      };
+    }
+
+    // 停止流式读取
+    function stopStream() {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      
+      if (renderTimer) {
+        clearTimeout(renderTimer);
+        renderTimer = null;
+      }
+      
+      setButtonState(true, false);
+    }
+
+    // 节流渲染
+    function scheduleRender() {
+      if (renderTimer) return;
+
+      renderTimer = setTimeout(() => {
+        renderMarkdown();
+        renderTimer = null;
+      }, 100);
+    }
+
+    // 渲染 Markdown
+    function renderMarkdown() {
+      try {
+        // 重置公式存储
+        latexFormulas = { blocks: [], inline: [] };
+        
+        let html;
+        
+        if (isStreaming) {
+          // 流式传输中：只做简单 Markdown 渲染，不处理 LaTeX
+          html = marked.parse(markdownBuffer);
+          html = DOMPurify.sanitize(html);
+        } else {
+          // 传输完成：完整处理 LaTeX
+          let processed = preprocessLatex(markdownBuffer);
+          html = marked.parse(processed);
+          html = restoreLatex(html);
+          html = DOMPurify.sanitize(html, {
+            ADD_TAGS: ['span', 'div', 'math', 'mrow', 'mi', 'mn', 'mo', 'annotation', 'semantics', 'mfrac', 'msqrt', 'msup', 'msub'],
+            ADD_ATTR: ['class', 'style', 'xmlns', 'encoding', 'mathvariant'],
+            KEEP_CONTENT: true
+          });
+        }
+        
+        // 更新内容
+        document.getElementById('content').innerHTML = html;
+        
+      } catch (error) {
+        console.error('渲染错误:', error);
+      }
+    }
+    
+    // 预处理：提取 LaTeX 公式并替换为占位符
+    function preprocessLatex(text) {
+      let result = text;
+      const codeBlocks = [];
+      
+      // 1. 先保护代码块
+      result = result.replace(/```[\s\S]*?```/g, (match) => {
+        codeBlocks.push(match);
+        return `XCODEBLOCK${codeBlocks.length - 1}X`;
+      });
+      result = result.replace(/`[^`\n]+`/g, (match) => {
+        codeBlocks.push(match);
+        return `XCODEBLOCK${codeBlocks.length - 1}X`;
+      });
+      
+      // 2. 提取块级公式 $$...$$
+      result = result.replace(/\$\$([\s\S]*?)\$\$/g, (match, formula) => {
+        const index = latexFormulas.blocks.length;
+        latexFormulas.blocks.push(formula.trim());
+        return `XLATEXBLOCK${index}X`;
+      });
+      
+      // 3. 提取行内公式 $...$
+      result = result.replace(/\$([^\$\n]+?)\$/g, (match, formula) => {
+        const index = latexFormulas.inline.length;
+        latexFormulas.inline.push(formula.trim());
+        return `XLATEXINLINE${index}X`;
+      });
+      
+      // 4. 提取 \[...\] 格式的块级公式
+      result = result.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => {
+        const index = latexFormulas.blocks.length;
+        latexFormulas.blocks.push(formula.trim());
+        return `XLATEXBLOCK${index}X`;
+      });
+      
+      // 5. 提取 \(...\) 格式的行内公式
+      result = result.replace(/\\\(([\s\S]*?)\\\)/g, (match, formula) => {
+        const index = latexFormulas.inline.length;
+        latexFormulas.inline.push(formula.trim());
+        return `XLATEXINLINE${index}X`;
+      });
+      
+      // 6. 恢复代码块
+      codeBlocks.forEach((block, index) => {
+        result = result.replace(`XCODEBLOCK${index}X`, block);
+      });
+      
+      return result;
+    }
+    
+    // 恢复并渲染 LaTeX 公式
+    function restoreLatex(html) {
+      let result = html;
+      
+      // 渲染块级公式
+      latexFormulas.blocks.forEach((formula, index) => {
+        const placeholder = `XLATEXBLOCK${index}X`;
+        try {
+          const rendered = katex.renderToString(formula, {
+            displayMode: true,
+            throwOnError: false,
+            errorColor: '#dc3545',
+            trust: true,
+            strict: false
+          });
+          result = result.split(placeholder).join(`<div class="katex-display">${rendered}</div>`);
+        } catch (e) {
+          console.error('KaTeX 块级公式错误:', e);
+          result = result.split(placeholder).join(`<div class="katex-error">公式错误: ${formula}</div>`);
+        }
+      });
+      
+      // 渲染行内公式
+      latexFormulas.inline.forEach((formula, index) => {
+        const placeholder = `XLATEXINLINE${index}X`;
+        try {
+          const rendered = katex.renderToString(formula, {
+            displayMode: false,
+            throwOnError: false,
+            errorColor: '#dc3545',
+            trust: true,
+            strict: false
+          });
+          result = result.split(placeholder).join(rendered);
+        } catch (e) {
+          console.error('KaTeX 行内公式错误:', e);
+          result = result.split(placeholder).join(`<span class="katex-error">公式错误: ${formula}</span>`);
+        }
+      });
+      
+      return result;
+    }
+
+    // 设置状态
+    function setStatus(status, text) {
+      const dot = document.getElementById('statusDot');
+      const statusText = document.getElementById('statusText');
+      const progressBar = document.getElementById('progressBar');
+      
+      dot.className = 'status-dot ' + status;
+      statusText.textContent = text;
+      progressBar.className = 'progress-bar ' + status;
+    }
+
+    // 更新字符计数
+    function updateCharCount() {
+      document.getElementById('charCount').textContent = `${charCount} 字符`;
+    }
+
+    // 设置按钮状态
+    function setButtonState(readEnabled, stopEnabled) {
+      document.getElementById('readBtn').disabled = !readEnabled;
+      document.getElementById('stopBtn').disabled = !stopEnabled;
+    }
+
+    // 显示/隐藏进度条
+    function showProgressBar(show) {
+      const progressBar = document.getElementById('progressBar');
+      if (show) {
+        progressBar.classList.add('loading');
+      } else {
+        progressBar.classList.remove('loading', 'streaming');
+      }
+    }
+
+    // 显示错误信息
+    function showError(message) {
+      const errorDiv = document.getElementById('errorMessage');
+      errorDiv.textContent = '❌ ' + message;
+      errorDiv.style.display = 'block';
+    }
+
+    // 隐藏错误信息
+    function hideError() {
+      document.getElementById('errorMessage').style.display = 'none';
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+# 远程 Markdown 流式阅读器 - Docker Compose 配置
+
+version: '3.8'
+
+services:
+  # 后端服务
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: markdown-reader-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - MARKDOWN_BASE_DIR=/data/markdown_files
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DEBUG=false
+      - LOG_LEVEL=INFO
+    volumes:
+      # 挂载 Markdown 文件目录
+      - ./markdown_files:/data/markdown_files:ro
+      # 可选：挂载远程服务器目录（使用 SSHFS）
+      # - /mnt/remote_docs:/data/markdown_files:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - markdown-net
+
+  # Nginx 反向代理（可选）
+  nginx:
+    image: nginx:alpine
+    container_name: markdown-reader-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend:/usr/share/nginx/html:ro
+      # SSL 证书（如果需要）
+      # - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - markdown-net
+
+  # 可选：SSHFS 远程挂载
+  # 如果需要访问远程服务器文件，可以使用此服务
+  # sshfs:
+  #   image: morristech/sshfs
+  #   container_name: markdown-reader-sshfs
+  #   cap_add:
+  #     - SYS_ADMIN
+  #   devices:
+  #     - /dev/fuse
+  #   environment:
+  #     - SSHFS_SOURCE=user@remote-server:/path/to/docs
+  #     - SSHFS_TARGET=/data/remote
+  #     - SSHFS_OPTIONS=allow_other,default_permissions,reconnect
+  #   volumes:
+  #     - ./ssh:/root/.ssh:ro
+  #     - remote_data:/data/remote:shared
+  #   restart: unless-stopped
+  #   networks:
+  #     - markdown-net
+
+networks:
+  markdown-net:
+    driver: bridge
+
+volumes:
+  # 远程数据卷（可选）
+  remote_data:
+    driver: local

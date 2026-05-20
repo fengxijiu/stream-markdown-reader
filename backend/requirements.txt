@@ -1,0 +1,14 @@
+# 远程 Markdown 流式阅读器 - 后端依赖
+
+# 核心框架
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+
+# 可选：SSH/SFTP 支持（如需读取远程服务器文件）
+# paramiko==3.4.0
+
+# 可选：生产环境配置
+# python-dotenv==1.0.0
+
+# 开发工具
+python-multipart==0.0.6

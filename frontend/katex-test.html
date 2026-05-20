@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>KaTeX 测试</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    .katex-display { margin: 1em 0; }
+  </style>
+</head>
+<body>
+  <h1>KaTeX 渲染测试</h1>
+  
+  <h2>行内公式</h2>
+  <p id="inline"></p>
+  
+  <h2>块级公式</h2>
+  <div id="block"></div>
+  
+  <h2>直接渲染测试</h2>
+  <div id="direct"></div>
+
+  <script>
+    // 测试行内公式
+    try {
+      const inline = katex.renderToString("E = mc^2", {
+        displayMode: false,
+        throwOnError: false
+      });
+      document.getElementById('inline').innerHTML = "爱因斯坦方程: " + inline;
+      console.log("行内公式渲染成功");
+    } catch (e) {
+      console.error("行内公式错误:", e);
+    }
+    
+    // 测试块级公式
+    try {
+      const block = katex.renderToString("\\int_{-\\infty}^{\\infty} e^{-x^2} dx = \\sqrt{\\pi}", {
+        displayMode: true,
+        throwOnError: false
+      });
+      document.getElementById('block').innerHTML = block;
+      console.log("块级公式渲染成功");
+    } catch (e) {
+      console.error("块级公式错误:", e);
+    }
+    
+    // 测试直接渲染
+    document.getElementById('direct').innerHTML = 
+      "<p>测试: " + katex.renderToString("x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}", {throwOnError: false}) + "</p>";
+  </script>
+</body>
+</html>
